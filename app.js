@@ -1,0 +1,666 @@
+/* ArtProof web app – plain JavaScript + ethers.js v6 */
+(() => {
+  "use strict";
+
+  const CFG = window.ARTPROOF_CONFIG;
+  const { ethers } = window;
+
+  const ABI = [
+    "function certificationFee() view returns (uint256)",
+    "function SALE_FEE_BPS() view returns (uint256)",
+    "function totalArtworks() view returns (uint256)",
+    "function owner() view returns (address)",
+    "function ownerOf(uint256) view returns (address)",
+    "function getArtwork(uint256) view returns (tuple(string title, string artistName, address artistWallet, string imageURL, bytes32 docHash, uint8 status, address attestedBy, bytes32 reportHash, uint64 registeredAt, uint64 attestedAt, string flagReason))",
+    "function getOwnerHistory(uint256) view returns (address[])",
+    "function offers(uint256) view returns (address buyer, uint256 price)",
+    "function isTrusted(uint256) view returns (bool)",
+    "function isExpert(address) view returns (bool)",
+    "function isArtist(address) view returns (bool)",
+    "function displayName(address) view returns (string)",
+    "function votingPower(address) view returns (uint256)",
+    "function totalVotingPower() view returns (uint256)",
+    "function getMembers() view returns (address[])",
+    "function proposalCount() view returns (uint256)",
+    "function getProposal(uint256) view returns (tuple(uint8 action, address target, string name, address proposer, uint256 yes, uint256 no, uint64 deadline, bool executed))",
+    "function hasVoted(uint256, address) view returns (bool)",
+    "function treasury() view returns (uint256)",
+    "function register(string title, string artistName, string imageURL, bytes32 docHash) payable returns (uint256)",
+    "function authenticate(uint256 id, bytes32 reportHash)",
+    "function flag(uint256 id, string reason)",
+    "function createOffer(uint256 id, address buyer, uint256 price)",
+    "function cancelOffer(uint256 id)",
+    "function buy(uint256 id) payable",
+    "function gift(uint256 id, address to)",
+    "function propose(uint8 action, address target, string name) returns (uint256)",
+    "function vote(uint256 pid, bool support)",
+    "function addMember(address member, uint256 votes)",
+    "function withdraw()"
+  ];
+
+  const ACTIONS = ["Approve a new expert", "Remove an expert", "Approve a new artist", "Remove an artist"];
+  const ZERO = ethers.ZeroAddress;
+  const NO_FILE = ethers.ZeroHash;
+
+  const readProvider = new ethers.JsonRpcProvider(CFG.RPC_URL, CFG.CHAIN_ID, { staticNetwork: true });
+  const reader = new ethers.Contract(CFG.CONTRACT_ADDRESS, ABI, readProvider);
+
+  const state = { account: null, signer: null, roles: {}, names: {}, tab: "verify" };
+  const view = document.getElementById("view");
+
+  // ------------------------------------------------------------------
+  // Helpers
+  // ------------------------------------------------------------------
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
+  const same = (a, b) => a && b && a.toLowerCase() === b.toLowerCase();
+  const eth = (wei) => {
+    const s = ethers.formatEther(wei);
+    return (s.endsWith(".0") ? s.slice(0, -2) : s) + " ETH";
+  };
+  const date = (ts) => (Number(ts) ? new Date(Number(ts) * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "–");
+  const appUrl = () => location.origin + location.pathname;
+
+  async function nameOf(addr, role = "Private owner") {
+    if (!addr || addr === ZERO) return "–";
+    const key = addr.toLowerCase();
+    if (!(key in state.names)) {
+      try { state.names[key] = await reader.displayName(addr); } catch { state.names[key] = ""; }
+    }
+    const n = state.names[key];
+    const you = same(addr, state.account) ? " (you)" : "";
+    if (n) return esc(n) + you;
+    if (you) return "You";
+    return `${role} <span class="muted small" title="${esc(addr)}">${short(addr)}</span>`;
+  }
+
+  async function fileFingerprint(input) {
+    const f = input && input.files && input.files[0];
+    if (!f) return NO_FILE;
+    const buf = new Uint8Array(await f.arrayBuffer());
+    return ethers.keccak256(buf);
+  }
+
+  function statusInfo(a, trusted) {
+    const s = Number(a.status);
+    if (s === 2) return { cls: "bad", pill: "Reported", mark: "!" };
+    if (s === 1 && trusted) return { cls: "ok", pill: "Confirmed authentic", mark: "✓" };
+    if (s === 1) return { cls: "warn", pill: "Confirmation outdated", mark: "!" };
+    return { cls: "wait", pill: "Not yet confirmed", mark: "…" };
+  }
+
+  function friendlyError(e) {
+    const raw = e?.info?.error?.message || e?.shortMessage || e?.reason || e?.message || String(e);
+    if (e?.code === "ACTION_REJECTED" || /user rejected|denied/i.test(raw)) return "You cancelled the request in MetaMask. Nothing was changed.";
+    if (/insufficient funds/i.test(raw)) return "This wallet does not have enough test ETH. Get some from a faucet or ask your team.";
+    const m = raw.match(/reverted with reason string ['"](.+?)['"]/) || raw.match(/execution reverted: "?([^"]+)"?/) || raw.match(/reason="([^"]+)"/);
+    if (e?.reason) return e.reason;
+    if (m) return m[1];
+    return raw.length > 180 ? raw.slice(0, 180) + "…" : raw;
+  }
+
+  // ------------------------------------------------------------------
+  // Status toast
+  // ------------------------------------------------------------------
+  const toastEl = document.getElementById("toast");
+  let toastTimer;
+  function toast(html, kind = "busy", ms = 0) {
+    clearTimeout(toastTimer);
+    toastEl.className = "show" + (kind === "error" ? " error" : kind === "done" ? " done" : "");
+    toastEl.innerHTML = (kind === "busy" ? '<div class="spin"></div>' : "") + `<div>${html}</div>` + (kind !== "busy" ? '<button class="x" aria-label="Close">×</button>' : "");
+    const x = $(".x", toastEl);
+    if (x) x.onclick = () => (toastEl.className = "");
+    if (ms) toastTimer = setTimeout(() => (toastEl.className = ""), ms);
+  }
+
+  /** Runs a transaction with clear feedback at every step. */
+  async function send(label, fn, onDone) {
+    if (!state.signer) { await connect(); if (!state.signer) return false; }
+    try {
+      toast(`Please confirm “${esc(label)}” in MetaMask…`);
+      const tx = await fn(new ethers.Contract(CFG.CONTRACT_ADDRESS, ABI, state.signer));
+      toast("Saving on the blockchain. This usually takes 10–30 seconds…");
+      await tx.wait();
+      toast(`Done: ${esc(label)}. <a href="${CFG.EXPLORER}/tx/${tx.hash}" target="_blank" rel="noopener">View receipt</a>`, "done", 9000);
+      await loadRoles();
+      if (onDone) onDone(); else render();
+      return true;
+    } catch (e) {
+      toast(esc(friendlyError(e)), "error");
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Wallet
+  // ------------------------------------------------------------------
+  async function connect() {
+    if (!window.ethereum) {
+      toast('To make changes you need the MetaMask browser extension. <a href="https://metamask.io/download/" target="_blank" rel="noopener">Get MetaMask</a>. Checking artworks works without it.', "error");
+      return;
+    }
+    try {
+      await window.ethereum.request({ method: "eth_requestAccounts" });
+      await ensureNetwork();
+      const bp = new ethers.BrowserProvider(window.ethereum);
+      state.signer = await bp.getSigner();
+      state.account = await state.signer.getAddress();
+      await loadRoles();
+      render();
+    } catch (e) {
+      toast(esc(friendlyError(e)), "error");
+    }
+  }
+
+  async function ensureNetwork() {
+    const hex = "0x" + CFG.CHAIN_ID.toString(16);
+    const current = await window.ethereum.request({ method: "eth_chainId" });
+    if (current === hex) return;
+    try {
+      await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
+    } catch (e) {
+      throw new Error(`Please switch MetaMask to the ${CFG.CHAIN_NAME} test network.`);
+    }
+  }
+
+  async function loadRoles() {
+    state.roles = {};
+    if (!state.account) return;
+    const a = state.account;
+    const [expert, artist, votes, owner, name] = await Promise.all([
+      reader.isExpert(a), reader.isArtist(a), reader.votingPower(a), reader.owner(), reader.displayName(a)
+    ]);
+    state.roles = { expert, artist, member: votes > 0n, votes, admin: same(owner, a), name };
+    state.names[a.toLowerCase()] = name;
+  }
+
+  function renderWallet() {
+    const w = document.getElementById("wallet");
+    if (!state.account) {
+      w.innerHTML = '<button class="btn sm" id="connect">Connect wallet</button>';
+      $("#connect").onclick = connect;
+    } else {
+      const r = state.roles, tags = [];
+      if (r.admin) tags.push("Admin");
+      if (r.expert) tags.push("Expert");
+      if (r.artist) tags.push("Artist");
+      if (r.member) tags.push("Community member");
+      w.innerHTML = `<div class="who"><b>${r.name ? esc(r.name) : short(state.account)}</b><span>${tags.join(" · ") || "Your wallet"}</span></div>`;
+    }
+    $("#nav-expert").classList.toggle("hidden", !(state.roles.expert || state.roles.artist));
+  }
+
+  if (window.ethereum) {
+    window.ethereum.on?.("accountsChanged", () => { state.account = null; state.signer = null; connect(); });
+    window.ethereum.on?.("chainChanged", () => location.reload());
+  }
+
+  // ------------------------------------------------------------------
+  // Data
+  // ------------------------------------------------------------------
+  async function loadArtwork(id) {
+    const [a, owner, trusted, offer, history] = await Promise.all([
+      reader.getArtwork(id), reader.ownerOf(id), reader.isTrusted(id), reader.offers(id), reader.getOwnerHistory(id)
+    ]);
+    return { id: Number(id), a, owner, trusted, offer: { buyer: offer[0], price: offer[1] }, history };
+  }
+
+  async function loadAll() {
+    const n = Number(await reader.totalArtworks());
+    const ids = Array.from({ length: n }, (_, i) => i + 1);
+    return Promise.all(ids.map(loadArtwork));
+  }
+
+  // ------------------------------------------------------------------
+  // Views
+  // ------------------------------------------------------------------
+  const params = new URLSearchParams(location.search);
+
+  function setTab(tab) {
+    state.tab = tab;
+    document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));
+  }
+
+  async function render() {
+    renderWallet();
+    if (!CFG.CONTRACT_ADDRESS || !ethers.isAddress(CFG.CONTRACT_ADDRESS)) {
+      view.innerHTML = `<div class="notice"><b>Setup needed:</b> open <code>config.js</code> and paste the contract address from Remix.</div>`;
+      return;
+    }
+    const tab = (location.hash || "#verify").slice(1);
+    setTab(tab);
+    try {
+      if (params.get("buy") && tab === "verify") return await renderBuy(params.get("buy"));
+      if (tab === "mine") return await renderMine();
+      if (tab === "expert") return await renderExpert();
+      if (tab === "community") return await renderCommunity();
+      return await renderVerify(params.get("id"));
+    } catch (e) {
+      console.error(e);
+      view.innerHTML = `<div class="notice">Could not load data from the blockchain. Check your internet connection and the contract address in <code>config.js</code>.<br><span class="small">${esc(friendlyError(e))}</span></div>`;
+    }
+  }
+  window.addEventListener("hashchange", render);
+
+  function needWallet(title, text) {
+    view.innerHTML = `<h1>${title}</h1><p class="lead">${text}</p><button class="btn accent" id="cw">Connect wallet</button>`;
+    $("#cw").onclick = connect;
+  }
+
+  // ---------- Check an artwork ----------
+  async function renderVerify(id) {
+    view.innerHTML = `
+      <h1>Check an artwork</h1>
+      <p class="lead">Enter the certificate number from the artwork's label, or scan its QR code. Anyone can check a certificate, no wallet needed.</p>
+      <form class="search" id="sform">
+        <input type="text" id="sid" inputmode="numeric" placeholder="Certificate number, e.g. 1" value="${esc(id || "")}" aria-label="Certificate number">
+        <button class="btn accent">Check</button>
+      </form>
+      <div id="result"></div>`;
+    $("#sform").onsubmit = (ev) => {
+      ev.preventDefault();
+      const v = $("#sid").value.trim();
+      history.replaceState(null, "", v ? `?id=${encodeURIComponent(v)}#verify` : "#verify");
+      showCertificate(v);
+    };
+    if (id) showCertificate(id);
+    else {
+      const n = Number(await reader.totalArtworks());
+      $("#result").innerHTML = n ? `<p class="muted small" style="margin-top:14px">${n} artwork${n > 1 ? "s" : ""} registered so far.</p>` : "";
+    }
+  }
+
+  async function showCertificate(id) {
+    const box = $("#result");
+    const n = Number(await reader.totalArtworks());
+    if (!/^\d+$/.test(String(id)) || Number(id) < 1 || Number(id) > n) {
+      box.innerHTML = `<div class="cert"><div class="banner bad"><span class="mark">?</span><div>No certificate with number “${esc(id)}”<span class="sub">Check the number on the label. Certificates are numbered 1 to ${n}.</span></div></div></div>`;
+      return;
+    }
+    box.innerHTML = `<p class="muted" style="margin-top:20px">Loading certificate…</p>`;
+    const d = await loadArtwork(id);
+    if (!box.isConnected) return;
+    const a = d.a, st = statusInfo(a, d.trusted);
+    const attester = await nameOf(a.attestedBy);
+    let headline, sub;
+    if (st.cls === "ok") { headline = "Confirmed authentic"; sub = `Confirmed by ${attester} on ${date(a.attestedAt)}.`; }
+    else if (st.cls === "warn") { headline = "Confirmation no longer valid"; sub = `Confirmed by ${attester}, who is no longer an approved expert. Ask for a new check before buying.`; }
+    else if (st.cls === "bad") { headline = "Warning: reported by an expert"; sub = `Reason given: “${esc(a.flagReason)}”. Do not buy this artwork without further checks.`; }
+    else { headline = "Registered, not yet confirmed"; sub = "The owner has registered this artwork, but no approved expert has confirmed it yet."; }
+
+    const hist = [];
+    for (let i = 0; i < d.history.length; i++) {
+      const notes = [];
+      if (i === 0) notes.push("registered it");
+      if (i === d.history.length - 1) notes.push("current owner");
+      hist.push(`<li class="${i === d.history.length - 1 ? "now" : ""}">${await nameOf(d.history[i])}${notes.length ? ` <span class="muted small">· ${notes.join(" · ")}</span>` : ""}</li>`);
+    }
+    const link = `${appUrl()}?id=${d.id}#verify`;
+    const qr = qrcode(0, "M"); qr.addData(link); qr.make();
+    if (!box.isConnected) return;
+
+    box.innerHTML = `
+      <div class="cert">
+        <div class="banner ${st.cls}"><span class="mark">${st.mark}</span><div>${headline}<span class="sub">${sub}</span></div></div>
+        <div class="cert-body">
+          <div>
+            ${a.imageURL ? `<img class="cert-img" src="${esc(a.imageURL)}" alt="Photo of ${esc(a.title)}" onerror="this.remove()">` : ""}
+            <p class="art-title">${esc(a.title)}</p>
+            <p class="artist">${esc(a.artistName || "Artist unknown")}${a.artistWallet !== ZERO ? " · registered by the artist" : ""}</p>
+            <dl class="facts">
+              <dt>Certificate number</dt><dd>${d.id}</dd>
+              <dt>Current owner</dt><dd>${await nameOf(d.owner)}</dd>
+              <dt>Registered on</dt><dd>${date(a.registeredAt)}</dd>
+              <dt>Ownership documents</dt><dd>${a.docHash === NO_FILE ? "None on file" : "On file (fingerprint stored)"}</dd>
+            </dl>
+            <h2 style="margin-top:24px">Ownership history</h2>
+            <ol class="history">${hist.join("")}</ol>
+            ${a.docHash !== NO_FILE || a.reportHash !== NO_FILE ? `
+            <div class="doccheck">
+              <b>Check a document</b><br>
+              Got a document from the seller? Choose it here to see whether it is the one stored with this certificate. The file stays on your computer.
+              <div style="margin-top:8px"><input type="file" id="cmp"></div>
+              <div id="cmpres"></div>
+            </div>` : ""}
+          </div>
+          <div class="qr">
+            <img src="${qr.createDataURL(4, 2)}" alt="QR code linking to this certificate">
+            Print this QR code on the artwork's label.<br>
+            <button class="btn ghost sm" id="copy" style="margin-top:8px">Copy link</button>
+            <p style="margin-top:14px"><a href="${CFG.EXPLORER}/nft/${CFG.CONTRACT_ADDRESS}/${d.id}" target="_blank" rel="noopener">View on Etherscan</a></p>
+          </div>
+        </div>
+      </div>`;
+    $("#copy").onclick = async () => { try { await navigator.clipboard.writeText(link); toast("Link copied.", "done", 2500); } catch { prompt("Copy this link:", link); } };
+    const cmp = $("#cmp");
+    if (cmp) cmp.onchange = async () => {
+      const h = await fileFingerprint(cmp);
+      const ok = h !== NO_FILE && (h === a.docHash || h === a.reportHash);
+      const which = h === a.reportHash ? "the expert report" : "the ownership documents";
+      $("#cmpres").innerHTML = ok ? `<div class="match yes">✓ Matches ${which} stored with this certificate.</div>` : `<div class="match no">✗ This file does not match the documents stored with this certificate.</div>`;
+    };
+  }
+
+  // ---------- Buy page (opened from the seller's link) ----------
+  async function renderBuy(id) {
+    const d = await loadArtwork(id);
+    const st = statusInfo(d.a, d.trusted);
+    const hasOffer = d.offer.buyer !== ZERO;
+    const forMe = hasOffer && same(d.offer.buyer, state.account);
+    view.innerHTML = `
+      <h1>Offer: ${esc(d.a.title)}</h1>
+      <p class="lead">${esc(d.a.artistName || "Artist unknown")} · Certificate ${d.id} · <span class="pill ${st.cls}">${st.pill}</span></p>
+      <div class="panel" style="max-width:560px" id="buybox"></div>
+      <p style="margin-top:18px"><a href="?id=${d.id}#verify">See the full certificate first</a></p>`;
+    const box = $("#buybox");
+    if (!hasOffer) { box.innerHTML = `<p>This offer is no longer open. The seller may have cancelled it, or the artwork was already sold.</p>`; return; }
+    const seller = await nameOf(d.owner);
+    const fee = (d.offer.price * 100n) / 10000n;
+    box.innerHTML = `
+      <dl class="facts">
+        <dt>Seller</dt><dd>${seller}</dd>
+        <dt>Price</dt><dd><b>${eth(d.offer.price)}</b></dd>
+        <dt>Included ArtProof fee</dt><dd>${eth(fee)}</dd>
+        <dt>Offer is for</dt><dd>${await nameOf(d.offer.buyer)}</dd>
+      </dl>
+      <p class="small muted" style="margin:14px 0">When you pay, the money goes to the seller and the certificate moves to your wallet in the same moment. Neither side can cheat.</p>
+      ${!state.account ? '<button class="btn accent" id="cw">Connect wallet to buy</button>'
+        : forMe ? `<button class="btn accent" id="buy">Buy for ${eth(d.offer.price)}</button>`
+        : `<div class="notice" style="margin:0">This offer was made to a different wallet. Switch to the right account in MetaMask.</div>`}`;
+    if ($("#cw")) $("#cw").onclick = connect;
+    if ($("#buy")) $("#buy").onclick = async () => {
+      await send("Buy certificate", (c) => c.buy(d.id, { value: d.offer.price }), () => {
+        history.replaceState(null, "", `?id=${d.id}#verify`);
+        params.delete("buy"); params.set("id", d.id);
+        render();
+      });
+    };
+  }
+
+  // ---------- My artworks ----------
+  async function renderMine() {
+    if (!state.account) return needWallet("My artworks", "Register your artworks, sell them or give them away. Connect your wallet to start.");
+    const [all, fee] = await Promise.all([loadAll(), reader.certificationFee()]);
+    const mine = all.filter((d) => same(d.owner, state.account));
+    const offersForMe = all.filter((d) => same(d.offer.buyer, state.account));
+
+    view.innerHTML = `
+      <h1>My artworks</h1>
+      <p class="lead">Every artwork you register gets a certificate with its own number and QR code.</p>
+      <div id="offers"></div>
+      <div class="grid2">
+        <div>
+          <h2 style="margin-top:0">Your certificates</h2>
+          <div id="mylist"></div>
+        </div>
+        <div>
+          <form class="panel tint" id="reg">
+            <h3>Register an artwork</h3>
+            <label for="r-title">Title</label>
+            <input type="text" id="r-title" placeholder="e.g. Sunset over Kingston" required>
+            ${state.roles.artist ? `<p class="hint">You are a verified artist, so this work is registered under your name: <b>${esc(state.roles.name)}</b>. You can confirm it yourself in the Expert desk.</p>`
+              : `<label for="r-artist">Artist</label><input type="text" id="r-artist" placeholder="Name of the artist, or leave empty if unknown">`}
+            <label for="r-img">Photo link <span class="opt">(optional)</span></label>
+            <input type="text" id="r-img" placeholder="https://…">
+            <label for="r-doc">Proof of ownership <span class="opt">(optional)</span></label>
+            <input type="file" id="r-doc">
+            <p class="hint">For example an invoice or a gallery receipt. The file stays on your computer; only a digital fingerprint is saved, so you can prove later that this exact document belongs to the certificate.</p>
+            <p class="small" style="margin:16px 0 10px">Registration fee: <b>${eth(fee)}</b>, paid automatically. Half of it goes to the expert who later confirms the artwork.</p>
+            <button class="btn accent">Register artwork</button>
+          </form>
+        </div>
+      </div>`;
+
+    if (offersForMe.length) {
+      const items = [];
+      for (const d of offersForMe) items.push(`<div class="card"><div class="top"><div><h3>${esc(d.a.title)}</h3><div class="num">Certificate ${d.id} · from ${await nameOf(d.owner)}</div></div><span class="pill warn">${eth(d.offer.price)}</span></div><div class="actions"><a class="btn accent sm" href="?buy=${d.id}#verify">Review and buy</a></div></div>`);
+      $("#offers").innerHTML = `<h2 style="margin-top:0">Offers for you</h2><div class="cards" style="margin-bottom:28px">${items.join("")}</div>`;
+    }
+
+    const list = $("#mylist");
+    if (!mine.length) list.innerHTML = `<div class="empty">You don't own any registered artworks yet.<br>Use the form to register your first one.</div>`;
+    else {
+      const cards = [];
+      for (const d of mine) {
+        const st = statusInfo(d.a, d.trusted);
+        const offer = d.offer.buyer !== ZERO ? `<div class="offerbox">Offered to ${await nameOf(d.offer.buyer)} for <b>${eth(d.offer.price)}</b>. Send the buyer this link:
+            <div class="linkbox"><input type="text" readonly value="${appUrl()}?buy=${d.id}#verify"><button type="button" class="btn ghost sm" data-copy="${appUrl()}?buy=${d.id}#verify">Copy</button></div></div>` : "";
+        cards.push(`
+          <div class="card" data-id="${d.id}">
+            <div class="top"><div><h3>${esc(d.a.title)}</h3><div class="num">Certificate ${d.id} · ${esc(d.a.artistName || "Artist unknown")}</div></div><span class="pill ${st.cls}">${st.pill}</span></div>
+            ${offer}
+            <div class="actions">
+              <a class="btn ghost sm" href="?id=${d.id}#verify">Show certificate</a>
+              ${Number(d.a.status) !== 2 ? `<button class="btn ghost sm" data-act="sell">Sell</button>` : ""}
+              <button class="btn ghost sm" data-act="gift">Give away</button>
+              ${d.offer.buyer !== ZERO ? `<button class="btn danger sm" data-act="cancel">Cancel offer</button>` : ""}
+            </div>
+            <div class="slot"></div>
+          </div>`);
+      }
+      list.innerHTML = `<div class="cards" style="grid-template-columns:1fr">${cards.join("")}</div>`;
+    }
+
+    view.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast("Link copied. Send it to the buyer.", "done", 3000); } catch { prompt("Copy this link:", b.dataset.copy); } }));
+
+    view.querySelectorAll(".card[data-id] [data-act]").forEach((btn) => {
+      btn.onclick = () => {
+        const card = btn.closest(".card"), id = Number(card.dataset.id), slot = $(".slot", card), act = btn.dataset.act;
+        if (act === "cancel") return send("Cancel offer", (c) => c.cancelOffer(id));
+        if (act === "sell") {
+          slot.innerHTML = `<form class="inline-form">
+            <label>Buyer's wallet address</label><input type="text" name="to" placeholder="0x…" required>
+            <label>Price in ETH</label><input type="text" name="price" inputmode="decimal" placeholder="e.g. 0.005" required>
+            <p class="hint">The buyer pays this price through ArtProof. You receive 99%, ArtProof keeps 1%.</p>
+            <div class="actions" style="margin-top:10px"><button class="btn accent sm">Create offer</button><button type="button" class="btn ghost sm" data-close>Cancel</button></div></form>`;
+        } else {
+          slot.innerHTML = `<form class="inline-form">
+            <label>Receiver's wallet address</label><input type="text" name="to" placeholder="0x…" required>
+            <p class="hint">For gifts and inheritance. Free of charge. The certificate moves to the receiver right away and cannot be taken back.</p>
+            <div class="actions" style="margin-top:10px"><button class="btn accent sm">Give away</button><button type="button" class="btn ghost sm" data-close>Cancel</button></div></form>`;
+        }
+        $("[data-close]", slot).onclick = () => (slot.innerHTML = "");
+        $("form", slot).onsubmit = async (ev) => {
+          ev.preventDefault();
+          const to = ev.target.to.value.trim();
+          if (!ethers.isAddress(to)) return toast("That doesn't look like a wallet address. It should start with 0x and have 42 characters.", "error");
+          if (act === "sell") {
+            let price;
+            try { price = ethers.parseEther(ev.target.price.value.trim().replace(",", ".")); } catch { return toast("Please enter the price as a number, e.g. 0.005", "error"); }
+            if (price <= 0n) return toast("Please enter a price above 0.", "error");
+            await send("Create offer", (c) => c.createOffer(id, to, price));
+          } else {
+            if (!confirm("Give this certificate away? This cannot be undone.")) return;
+            await send("Give away", (c) => c.gift(id, to));
+          }
+        };
+      };
+    });
+
+    $("#reg").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const title = $("#r-title").value.trim();
+      const artist = $("#r-artist") ? $("#r-artist").value.trim() : "";
+      const img = $("#r-img").value.trim();
+      const docHash = await fileFingerprint($("#r-doc"));
+      await send("Register artwork", (c) => c.register(title, artist, img, docHash, { value: fee }));
+    };
+  }
+
+  // ---------- Expert desk ----------
+  async function renderExpert() {
+    if (!state.account) return needWallet("Expert desk", "For approved experts and verified artists. Connect your wallet to see artworks waiting for you.");
+    const r = state.roles;
+    if (!r.expert && !r.artist) {
+      view.innerHTML = `<h1>Expert desk</h1><p class="lead">This area is for experts and artists approved by the ArtProof community. Your wallet is not approved yet. A community member can propose you on the Community page.</p>`;
+      return;
+    }
+    const all = await loadAll();
+    const waiting = all.filter((d) => Number(d.a.status) === 0 && (
+      (r.expert && !same(d.owner, state.account)) || (r.artist && same(d.a.artistWallet, state.account))));
+
+    view.innerHTML = `
+      <h1>Expert desk</h1>
+      <p class="lead">${r.expert ? "Check artworks and confirm that they are authentic. For every confirmation you receive half of the registration fee." : "As a verified artist you can confirm your own works."}</p>
+      <h2>Waiting for confirmation</h2>
+      <div id="wait"></div>
+      ${r.expert ? `
+      <h2>Report a problem</h2>
+      <form class="panel tint" id="flagf" style="max-width:560px">
+        <p class="small" style="margin-top:0">If you find evidence that an artwork is forged or stolen, report it. Buyers will see a warning and the artwork can no longer be sold.</p>
+        <label>Certificate number</label><input type="text" name="id" inputmode="numeric" required>
+        <label>Reason</label><input type="text" name="reason" placeholder="e.g. Suspected forgery: signature does not match" required>
+        <div style="margin-top:14px"><button class="btn danger">Report artwork</button></div>
+      </form>` : ""}`;
+
+    const wait = $("#wait");
+    if (!waiting.length) wait.innerHTML = `<div class="empty">Nothing waiting for you right now.</div>`;
+    else {
+      const cards = [];
+      for (const d of waiting) cards.push(`
+        <div class="card" data-id="${d.id}">
+          <div class="top"><div><h3>${esc(d.a.title)}</h3><div class="num">Certificate ${d.id} · ${esc(d.a.artistName || "Artist unknown")} · owner ${await nameOf(d.owner)} · registered ${date(d.a.registeredAt)}</div></div></div>
+          ${d.a.imageURL ? `<img src="${esc(d.a.imageURL)}" alt="" style="max-height:140px;object-fit:contain;background:var(--tint)" onerror="this.remove()">` : ""}
+          <form class="inline-form">
+            <label>Your expert report <span class="opt">(optional)</span></label><input type="file" name="report">
+            <p class="hint">The file stays on your computer; only its fingerprint is saved with the certificate.</p>
+            <div class="actions" style="margin-top:10px"><button class="btn accent sm">Confirm authentic</button><a class="btn ghost sm" href="?id=${d.id}#verify">Open certificate</a></div>
+          </form>
+        </div>`);
+      wait.innerHTML = `<div class="cards">${cards.join("")}</div>`;
+      wait.querySelectorAll(".card").forEach((card) => {
+        $("form", card).onsubmit = async (ev) => {
+          ev.preventDefault();
+          const h = await fileFingerprint(ev.target.report);
+          await send("Confirm authentic", (c) => c.authenticate(Number(card.dataset.id), h));
+        };
+      });
+    }
+    const ff = $("#flagf");
+    if (ff) ff.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const id = ev.target.id.value.trim(), reason = ev.target.reason.value.trim();
+      if (!/^\d+$/.test(id)) return toast("Please enter a certificate number.", "error");
+      if (!confirm(`Report certificate ${id}? Buyers will see your reason and the artwork can no longer be sold.`)) return;
+      await send("Report artwork", (c) => c.flag(Number(id), reason));
+    };
+  }
+
+  // ---------- Community ----------
+  async function renderCommunity() {
+    const [count, total, members] = await Promise.all([reader.proposalCount(), reader.totalVotingPower(), reader.getMembers()]);
+    const props = await Promise.all(Array.from({ length: Number(count) }, (_, i) => reader.getProposal(i).then((p) => ({ pid: i, p }))));
+    const now = Math.floor(Date.now() / 1000);
+    const needed = total / 2n + 1n;
+
+    // Current experts and artists = result of executed proposals, checked against the contract
+    const people = new Map();
+    for (const { p } of props) if (p.executed && (Number(p.action) === 0 || Number(p.action) === 2)) people.set(p.target.toLowerCase(), p.target);
+    const experts = [], artists = [];
+    for (const addr of people.values()) {
+      const [ex, ar] = await Promise.all([reader.isExpert(addr), reader.isArtist(addr)]);
+      if (ex) experts.push(addr);
+      if (ar) artists.push(addr);
+    }
+
+    const r = state.roles;
+    view.innerHTML = `
+      <h1>Community</h1>
+      <p class="lead">ArtProof has no central gatekeeper. Holders of community voting tokens decide together which experts and artists may confirm artworks. A decision is carried out automatically as soon as more than half of all votes say yes.</p>
+      <div class="grid2">
+        <div><h2 style="margin-top:0">Approved experts</h2>${await peopleTable(experts)}</div>
+        <div><h2 style="margin-top:0">Verified artists</h2>${await peopleTable(artists)}</div>
+      </div>
+      <h2>Votes</h2>
+      <div id="props"></div>
+      ${r.member ? `
+      <h2>Make a proposal</h2>
+      <form class="panel tint" id="pf" style="max-width:620px">
+        <label>What do you want to do?</label>
+        <select name="action">${ACTIONS.map((t, i) => `<option value="${i}">${t}</option>`).join("")}</select>
+        <label>Their wallet address</label><input type="text" name="target" placeholder="0x…" required>
+        <div id="namerow"><label>Name shown to users</label><input type="text" name="name" placeholder="e.g. Dr. Anna Weber, Art Appraiser"></div>
+        <p class="hint">Your own vote counts as yes automatically.</p>
+        <div style="margin-top:12px"><button class="btn accent">Submit proposal</button></div>
+      </form>` : `<p class="muted small" style="margin-top:28px">${state.account ? "Your wallet holds no voting tokens, so you can follow the votes but not take part." : "Community members: connect your wallet to vote."}</p>`}
+      <h2>Members</h2>
+      <p class="small muted">${members.length} members · ${total} voting tokens in total · ${needed} yes votes needed for a decision</p>
+      ${r.admin ? `<div id="admin"></div>` : ""}`;
+
+    // proposals
+    const box = $("#props");
+    if (!props.length) box.innerHTML = `<div class="empty">No votes yet.</div>`;
+    else {
+      const rows = [];
+      for (const { pid, p } of [...props].reverse()) {
+        const open = !p.executed && Number(p.deadline) > now;
+        const voted = state.account ? await reader.hasVoted(pid, state.account) : false;
+        const pct = Math.min(100, Number((p.yes * 100n) / needed));
+        let statusTxt = p.executed ? "<b>Carried out</b>" : open ? `<span class="progress"><i style="width:${pct}%"></i></span>${p.yes} of ${needed} yes` : "Closed without a majority";
+        let act = "";
+        if (open && r.member && !voted) act = `<button class="btn accent sm" data-vote="${pid}" data-s="1">Vote yes</button> <button class="btn ghost sm" data-vote="${pid}" data-s="0">Vote no</button>`;
+        else if (open && voted) act = `<span class="muted small">You voted</span>`;
+        rows.push(`<tr><td><b>${ACTIONS[Number(p.action)]}</b><br><span class="small">${p.name ? esc(p.name) + " · " : ""}<span title="${esc(p.target)}">${short(p.target)}</span></span></td><td class="small">Proposed by ${await nameOf(p.proposer, "Member")}<br>${open ? "open until " + date(p.deadline) : ""}</td><td class="small">${statusTxt}</td><td style="text-align:right;white-space:nowrap">${act}</td></tr>`);
+      }
+      box.innerHTML = `<table class="list"><tr><th>Proposal</th><th>Details</th><th>Status</th><th></th></tr>${rows.join("")}</table>`;
+      box.querySelectorAll("[data-vote]").forEach((b) => (b.onclick = () => send(b.dataset.s === "1" ? "Vote yes" : "Vote no", (c) => c.vote(Number(b.dataset.vote), b.dataset.s === "1"))));
+    }
+
+    const pf = $("#pf");
+    if (pf) {
+      const sel = pf.action, nr = $("#namerow");
+      const sync = () => (nr.style.display = sel.value === "0" || sel.value === "2" ? "" : "none");
+      sel.onchange = sync; sync();
+      pf.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const action = Number(sel.value), target = pf.target.value.trim(), name = pf.name.value.trim();
+        if (!ethers.isAddress(target)) return toast("That doesn't look like a wallet address. It should start with 0x and have 42 characters.", "error");
+        if ((action === 0 || action === 2) && !name) return toast("Please enter the name users will see.", "error");
+        await send("Submit proposal", (c) => c.propose(action, target, name));
+      };
+    }
+
+    if (r.admin) {
+      const t = await reader.treasury();
+      $("#admin").innerHTML = `
+        <div class="panel" style="margin-top:20px;max-width:620px">
+          <h3>Admin</h3>
+          <p class="small">Collected platform fees: <b>${eth(t)}</b></p>
+          <button class="btn sm" id="wd" ${t === 0n ? "disabled" : ""}>Withdraw fees</button>
+          <form id="am" style="margin-top:18px">
+            <label>Give a voting token to a new member</label>
+            <div class="row"><input type="text" name="addr" placeholder="0x…" required><button class="btn ghost sm">Add member</button></div>
+          </form>
+        </div>`;
+      $("#wd").onclick = () => send("Withdraw fees", (c) => c.withdraw());
+      $("#am").onsubmit = (ev) => {
+        ev.preventDefault();
+        const a = ev.target.addr.value.trim();
+        if (!ethers.isAddress(a)) return toast("That doesn't look like a wallet address.", "error");
+        send("Add member", (c) => c.addMember(a, 1));
+      };
+    }
+  }
+
+  async function peopleTable(list) {
+    if (!list.length) return `<div class="empty">None yet.</div>`;
+    const rows = [];
+    for (const a of list) rows.push(`<tr><td><b>${await nameOf(a, "")}</b></td><td class="small muted" title="${esc(a)}">${short(a)}</td></tr>`);
+    return `<table class="list">${rows.join("")}</table>`;
+  }
+
+  // ------------------------------------------------------------------
+  // Start
+  // ------------------------------------------------------------------
+  (async () => {
+    // Reconnect silently if the user connected before
+    if (window.ethereum) {
+      try {
+        const accs = await window.ethereum.request({ method: "eth_accounts" });
+        if (accs && accs.length) await connect();
+      } catch { /* ignore */ }
+    }
+    render();
+  })();
+})();
