@@ -42,8 +42,12 @@
   const ZERO = ethers.ZeroAddress;
   const NO_FILE = ethers.ZeroHash;
 
+  // Accept the address in any letter case and ignore stray spaces
+  const ADDR = String(CFG.CONTRACT_ADDRESS || "").trim().toLowerCase();
+  const CONFIGURED = ethers.isAddress(ADDR);
+
   const readProvider = new ethers.JsonRpcProvider(CFG.RPC_URL, CFG.CHAIN_ID, { staticNetwork: true });
-  const reader = new ethers.Contract(CFG.CONTRACT_ADDRESS, ABI, readProvider);
+  const reader = new ethers.Contract(CONFIGURED ? ADDR : ZERO, ABI, readProvider);
 
   const state = { account: null, signer: null, roles: {}, names: {}, tab: "verify" };
   const view = document.getElementById("view");
@@ -119,7 +123,7 @@
     if (!state.signer) { await connect(); if (!state.signer) return false; }
     try {
       toast(`Please confirm “${esc(label)}” in MetaMask…`);
-      const tx = await fn(new ethers.Contract(CFG.CONTRACT_ADDRESS, ABI, state.signer));
+      const tx = await fn(new ethers.Contract(ADDR, ABI, state.signer));
       toast("Saving on the blockchain. This usually takes 10–30 seconds…");
       await tx.wait();
       toast(`Done: ${esc(label)}. <a href="${CFG.EXPLORER}/tx/${tx.hash}" target="_blank" rel="noopener">View receipt</a>`, "done", 9000);
@@ -166,7 +170,7 @@
 
   async function loadRoles() {
     state.roles = {};
-    if (!state.account) return;
+    if (!state.account || !CONFIGURED) return;
     const a = state.account;
     const [expert, artist, votes, owner, name] = await Promise.all([
       reader.isExpert(a), reader.isArtist(a), reader.votingPower(a), reader.owner(), reader.displayName(a)
@@ -224,7 +228,7 @@
 
   async function render() {
     renderWallet();
-    if (!CFG.CONTRACT_ADDRESS || !ethers.isAddress(CFG.CONTRACT_ADDRESS)) {
+    if (!CONFIGURED) {
       view.innerHTML = `<div class="notice"><b>Setup needed:</b> open <code>config.js</code> and paste the contract address from Remix.</div>`;
       return;
     }
@@ -328,7 +332,7 @@
             <img src="${qr.createDataURL(4, 2)}" alt="QR code linking to this certificate">
             Print this QR code on the artwork's label.<br>
             <button class="btn ghost sm" id="copy" style="margin-top:8px">Copy link</button>
-            <p style="margin-top:14px"><a href="${CFG.EXPLORER}/nft/${CFG.CONTRACT_ADDRESS}/${d.id}" target="_blank" rel="noopener">View on Etherscan</a></p>
+            <p style="margin-top:14px"><a href="${CFG.EXPLORER}/nft/${ADDR}/${d.id}" target="_blank" rel="noopener">View on Etherscan</a></p>
           </div>
         </div>
       </div>`;
