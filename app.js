@@ -89,9 +89,9 @@
   function statusInfo(a, trusted) {
     const s = Number(a.status);
     if (s === 2) return { cls: "bad", pill: "Reported", mark: "!" };
-    if (s === 1 && trusted) return { cls: "ok", pill: "Confirmed authentic", mark: "✓" };
-    if (s === 1) return { cls: "warn", pill: "Confirmation outdated", mark: "!" };
-    return { cls: "wait", pill: "Not yet confirmed", mark: "…" };
+    if (s === 1 && trusted) return { cls: "ok", pill: "Authenticated", mark: "✓" };
+    if (s === 1) return { cls: "warn", pill: "Authentication outdated", mark: "!" };
+    return { cls: "wait", pill: "Awaiting authentication", mark: "…" };
   }
 
   function friendlyError(e) {
@@ -225,7 +225,7 @@
       if (r.expert) tags.push("Expert");
       if (r.artist) tags.push("Artist");
       if (r.member) tags.push("Community member");
-      w.innerHTML = `<div class="who"><b>${r.name ? esc(r.name) : short(state.account)}</b><span>${tags.join(" · ") || "Your wallet"}</span></div><button class="btn ghost sm" id="switch" title="Choose another MetaMask account"><span class="nav-long">Switch account</span><span class="nav-short">Switch</span></button>`;
+      w.innerHTML = `<div class="who"><b>${r.name ? esc(r.name) : short(state.account)}</b><span>${tags.join(", ") || "Your wallet"}</span></div><button class="btn ghost sm" id="switch" title="Choose another MetaMask account"><span class="nav-long">Switch account</span><span class="nav-short">Switch</span></button>`;
       $("#switch").onclick = switchAccount;
     }
     $("#nav-expert").classList.toggle("hidden", !(state.roles.expert || state.roles.artist));
@@ -306,15 +306,31 @@
     $("#cw").onclick = connect;
   }
 
-  // ---------- Check an artwork ----------
+  // ---------- Verify ----------
+  /** The artwork as it hangs on the wall: photo if there is one, otherwise a blank canvas. */
+  function artImage(a, id, big) {
+    if (a.imageURL) return `<img src="${esc(a.imageURL)}" alt="Photo of ${esc(a.title)}" onerror="this.outerHTML='<div class=&quot;blank&quot;>${big ? "Photo unavailable" : ""}</div>'">`;
+    return `<div class="blank">${big ? "No photo provided" : id ? "No. " + id : ""}</div>`;
+  }
+
+  function seal(cls) {
+    const c = { ok: "var(--auth)", bad: "var(--flag)", warn: "var(--warn)", wait: "#8a8a8a" }[cls];
+    const inner = cls === "ok" ? '<path d="M15 23.5l5.5 5.5L32 17.5" fill="none" stroke-width="2.6"/>'
+      : cls === "wait" ? '<path d="M23 15v9l6 4" fill="none" stroke-width="2.4"/>'
+      : '<path d="M23 14v12M23 30.5v1.5" fill="none" stroke-width="2.8"/>';
+    return `<svg class="seal" viewBox="0 0 46 46" aria-hidden="true" stroke="${c}" stroke-linecap="round" stroke-linejoin="round"><circle cx="23" cy="23" r="21" fill="none" stroke-width="1.4"/><circle cx="23" cy="23" r="17" fill="none" stroke-width=".8" stroke-dasharray="1.5 2.5"/>${inner}</svg>`;
+  }
+
   async function renderVerify(id) {
     view.innerHTML = `
-      <h1>Check an artwork</h1>
-      <p class="lead">Enter the certificate number from the artwork's label, or scan its QR code. Anyone can check a certificate, no wallet needed.</p>
-      <form class="search" id="sform">
-        <input type="text" id="sid" inputmode="numeric" placeholder="Certificate number, e.g. 1" value="${esc(id || "")}" aria-label="Certificate number">
-        <button class="btn accent">Check</button>
-      </form>
+      <section class="hero${id ? " compact" : ""}">
+        <h1>${id ? "Verify a certificate" : "Provenance you can prove."}</h1>
+        <p class="lead">Every artwork registered with ArtProof has a public certificate: who confirmed it is genuine, and everyone who has owned it. Enter the number from the label, or scan its QR code.</p>
+        <form class="search" id="sform" role="search">
+          <input type="text" id="sid" inputmode="numeric" placeholder="Certificate number" value="${esc(id || "")}" aria-label="Certificate number" autocomplete="off">
+          <button class="btn">Verify</button>
+        </form>
+      </section>
       <div id="result"></div>`;
     $("#sform").onsubmit = (ev) => {
       ev.preventDefault();
@@ -322,24 +338,28 @@
       history.replaceState(null, "", v ? `?id=${encodeURIComponent(v)}#verify` : "#verify");
       showCertificate(v);
     };
-    if (id) showCertificate(id);
-    else {
-      const res = $("#result");
-      const n = Number(await reader.totalArtworks());
-      let recent = "";
-      if (n) {
-        const ids = []; for (let i = n; i >= Math.max(1, n - 4); i--) ids.push(i);
-        const items = await Promise.all(ids.map(async (i) => { const [a, t] = await Promise.all([reader.getArtwork(i), reader.isTrusted(i)]); return { i, a, st: statusInfo(a, t) }; }));
-        recent = `<h2>Recently registered</h2><table class="list recent">${items.map(({ i, a, st }) => `<tr><td><a href="?id=${i}#verify"><b>${esc(a.title)}</b></a><br><span class="small muted">Certificate ${i} · ${esc(a.artistName || "Artist unknown")}</span></td><td style="text-align:right"><span class="pill ${st.cls}">${st.pill}</span></td></tr>`).join("")}</table>`;
-      }
-      if (!res.isConnected) return;
-      res.innerHTML = `
-        <div class="steps3">
-          <div><b>1</b><h3>Owner registers</h3><p>The owner of a painting creates a certificate with a number and a QR code for the label.</p></div>
-          <div><b>2</b><h3>Expert confirms</h3><p>An expert approved by the community checks the work and confirms it is authentic.</p></div>
-          <div><b>3</b><h3>Anyone checks</h3><p>Buyers scan the QR code and see the confirmation and every owner, before they pay.</p></div>
-        </div>${recent}`;
+    if (id) return showCertificate(id);
+    const res = $("#result");
+    const n = Number(await reader.totalArtworks());
+    let recent = "";
+    if (n) {
+      const ids = []; for (let i = n; i >= Math.max(1, n - 7); i--) ids.push(i);
+      const items = await Promise.all(ids.map(async (i) => { const [a, t] = await Promise.all([reader.getArtwork(i), reader.isTrusted(i)]); return { i, a, st: statusInfo(a, t) }; }));
+      recent = `<h2>Recently registered</h2><div class="lots">${items.map(({ i, a, st }) => `
+        <a class="lot" href="?id=${i}#verify">
+          <div class="mat">${artImage(a, i)}</div>
+          <span class="work-title">${esc(a.title)}</span>
+          <span class="artist">${esc(a.artistName || "Artist unknown")}</span>
+          <span class="pill ${st.cls}">${st.pill}</span>
+        </a>`).join("")}</div>`;
     }
+    if (!res.isConnected) return;
+    res.innerHTML = `
+      <div class="steps3">
+        <div><b>1</b><h3>The owner registers</h3><p>The owner of a painting creates its certificate, with a number and a QR code for the label.</p></div>
+        <div><b>2</b><h3>An expert authenticates</h3><p>An expert approved by the ArtProof community examines the work and confirms it is genuine.</p></div>
+        <div><b>3</b><h3>Anyone verifies</h3><p>Before paying, a buyer scans the label and sees the authentication and every past owner.</p></div>
+      </div>${recent}`;
   }
 
   async function showCertificate(id) {
@@ -347,70 +367,69 @@
     const n = Number(await reader.totalArtworks());
     if (!box || !box.isConnected) return;
     if (!/^\d+$/.test(String(id)) || Number(id) < 1 || Number(id) > n) {
-      box.innerHTML = `<div class="cert"><div class="banner bad"><span class="mark">?</span><div>No certificate with number “${esc(id)}”<span class="sub">Check the number on the label. Certificates are numbered 1 to ${n}.</span></div></div></div>`;
+      box.innerHTML = `<div style="margin-top:40px;max-width:620px"><div class="banner bad">${seal("bad")}<div><span class="t">No certificate with number “${esc(id)}”</span><span class="sub">Check the number on the label. ${n ? `Certificates are numbered 1 to ${n}.` : "No artworks have been registered yet."}</span></div></div></div>`;
       return;
     }
-    box.innerHTML = `<p class="muted" style="margin-top:20px">Loading certificate…</p>`;
+    box.innerHTML = `<div class="loading"><div class="spin"></div>Loading certificate…</div>`;
     const d = await loadArtwork(id);
     if (!box.isConnected) return;
     const a = d.a, st = statusInfo(a, d.trusted);
     const attester = await nameOf(a.attestedBy);
     let headline, sub;
-    if (st.cls === "ok") { headline = "Confirmed authentic"; sub = `Confirmed by ${attester} on ${date(a.attestedAt)}.`; }
-    else if (st.cls === "warn") { headline = "Confirmation no longer valid"; sub = `Confirmed by ${attester}, who is no longer an approved expert. Ask for a new check before buying.`; }
-    else if (st.cls === "bad") { headline = "Warning: reported by an expert"; sub = `Reason given: “${esc(a.flagReason)}”. Do not buy this artwork without further checks.`; }
-    else { headline = "Registered, not yet confirmed"; sub = "The owner has registered this artwork, but no approved expert has confirmed it yet."; }
+    if (st.cls === "ok") { headline = "Confirmed authentic"; sub = `Authenticated by ${attester} on ${date(a.attestedAt)}.`; }
+    else if (st.cls === "warn") { headline = "Authentication no longer valid"; sub = `Authenticated by ${attester}, who is no longer an approved expert. Ask for a new examination before buying.`; }
+    else if (st.cls === "bad") { headline = "Reported by an expert"; sub = `Reason given: “${esc(a.flagReason)}”. Do not buy this work without further checks.`; }
+    else { headline = "Awaiting authentication"; sub = "The owner has registered this work. No approved expert has examined it yet."; }
 
     const hist = [];
     for (let i = 0; i < d.history.length; i++) {
-      const notes = [];
-      if (i === 0) notes.push("registered it");
-      if (i === d.history.length - 1) notes.push("current owner");
-      hist.push(`<li class="${i === d.history.length - 1 ? "now" : ""}">${await nameOf(d.history[i])}${notes.length ? ` <span class="muted small">· ${notes.join(" · ")}</span>` : ""}</li>`);
+      const last = i === d.history.length - 1;
+      const note = i === 0 && last ? "Registered it, current owner" : i === 0 ? "Registered it" : last ? "Current owner" : "";
+      hist.push(`<li><span>${await nameOf(d.history[i])}</span><span class="note">${note}</span></li>`);
     }
     const link = `${appUrl()}?id=${d.id}#verify`;
     const qr = qrcode(0, "M"); qr.addData(link); qr.make();
     if (!box.isConnected) return;
 
     box.innerHTML = `
-      <div class="cert">
-        <div class="banner ${st.cls}"><span class="mark">${st.mark}</span><div>${headline}<span class="sub">${sub}</span></div></div>
-        <div class="cert-body">
-          <div>
-            ${a.imageURL ? `<img class="cert-img" src="${esc(a.imageURL)}" alt="Photo of ${esc(a.title)}" onerror="this.remove()">` : ""}
-            <p class="art-title">${esc(a.title)}</p>
-            <p class="artist">${esc(a.artistName || "Artist unknown")}${a.artistWallet !== ZERO ? " · registered by the artist" : ""}</p>
-            <dl class="facts">
-              <dt>Certificate number</dt><dd>${d.id}</dd>
-              <dt>Current owner</dt><dd>${await nameOf(d.owner)}</dd>
-              <dt>Registered on</dt><dd>${date(a.registeredAt)}</dd>
-              <dt>Ownership documents</dt><dd>${a.docHash === NO_FILE ? "None on file" : "On file (fingerprint stored)"}</dd>
-            </dl>
-            <h2 style="margin-top:24px">Ownership history</h2>
-            <ol class="history">${hist.join("")}</ol>
-            ${a.docHash !== NO_FILE || a.reportHash !== NO_FILE ? `
-            <div class="doccheck">
-              <label for="cmp" style="margin:0 0 4px;font-size:14px">Check a document</label>
-              Got a document from the seller? Choose it here to see whether it is the one stored with this certificate. The file stays on your computer.
-              <div style="margin-top:8px"><input type="file" id="cmp"></div>
-              <div id="cmpres"></div>
-            </div>` : ""}
-          </div>
-          <div class="qr">
-            <img src="${qr.createDataURL(4, 2)}" alt="QR code linking to this certificate">
-            Print this QR code on the artwork's label.<br>
-            <button class="btn ghost sm" id="copy" style="margin-top:8px">Copy link</button>
-            <p style="margin-top:14px"><a href="${CFG.EXPLORER}/nft/${ADDR}/${d.id}" target="_blank" rel="noopener">View on Etherscan</a></p>
+      <article class="cert">
+        <div class="mat">${artImage(a, d.id, true)}</div>
+        <div>
+          <p class="lotno">Certificate No. ${d.id}</p>
+          <h1 class="work-title">${esc(a.title)}</h1>
+          <p class="artist">${esc(a.artistName || "Artist unknown")}${a.artistWallet !== ZERO ? ", registered by the artist" : ""}</p>
+          <div class="banner ${st.cls}">${seal(st.cls)}<div><span class="t">${headline}</span><span class="sub">${sub}</span></div></div>
+          <dl class="facts">
+            <dt>Current owner</dt><dd>${await nameOf(d.owner)}</dd>
+            <dt>Registered</dt><dd>${date(a.registeredAt)}</dd>
+            <dt>Ownership documents</dt><dd>${a.docHash === NO_FILE ? "None on file" : "On file"}</dd>
+            <dt>Expert report</dt><dd>${a.reportHash === NO_FILE ? "None on file" : "On file"}</dd>
+          </dl>
+          <h2>Provenance</h2>
+          <ol class="history">${hist.join("")}</ol>
+          ${a.docHash !== NO_FILE || a.reportHash !== NO_FILE ? `
+          <div class="doccheck">
+            <label for="cmp">Check a document</label>
+            <p style="margin:0 0 14px">Has the seller sent you an invoice or an expert report? Choose the file to see whether it is the one stored with this certificate. It stays on your computer.</p>
+            <input type="file" id="cmp">
+            <div id="cmpres"></div>
+          </div>` : ""}
+          <div class="label-block">
+            <img src="${qr.createDataURL(4, 1)}" alt="QR code linking to this certificate">
+            <div>
+              Print this code on the artwork's label. Scanning it opens this page.
+              <div class="actions"><button class="btn ghost sm" id="copy">Copy link</button><a class="btn ghost sm" href="${CFG.EXPLORER}/nft/${ADDR}/${d.id}" target="_blank" rel="noopener">Public record on Etherscan</a></div>
+            </div>
           </div>
         </div>
-      </div>`;
+      </article>`;
     $("#copy").onclick = async () => { try { await navigator.clipboard.writeText(link); toast("Link copied.", "done", 2500); } catch { prompt("Copy this link:", link); } };
     const cmp = $("#cmp");
     if (cmp) cmp.onchange = async () => {
       const h = await fileFingerprint(cmp);
       const ok = h !== NO_FILE && (h === a.docHash || h === a.reportHash);
       const which = h === a.reportHash ? "the expert report" : "the ownership documents";
-      $("#cmpres").innerHTML = ok ? `<div class="match yes">✓ Matches ${which} stored with this certificate.</div>` : `<div class="match no">✗ This file does not match the documents stored with this certificate.</div>`;
+      $("#cmpres").innerHTML = ok ? `<div class="match yes">This file matches ${which} stored with the certificate.</div>` : `<div class="match no">This file does not match the documents stored with the certificate.</div>`;
     };
   }
 
@@ -421,10 +440,17 @@
     const hasOffer = d.offer.buyer !== ZERO;
     const forMe = hasOffer && same(d.offer.buyer, state.account);
     view.innerHTML = `
-      <h1>Offer: ${esc(d.a.title)}</h1>
-      <p class="lead">${esc(d.a.artistName || "Artist unknown")} · Certificate ${d.id} · <span class="pill ${st.cls}">${st.pill}</span></p>
-      <div class="panel" style="max-width:560px" id="buybox"></div>
-      <p style="margin-top:18px"><a href="?id=${d.id}#verify">See the full certificate first</a></p>`;
+      <div class="grid2" style="grid-template-columns:minmax(0,.8fr) minmax(0,1fr)">
+        <div class="mat" style="aspect-ratio:4/5;margin:0">${artImage(d.a, d.id, true)}</div>
+        <div>
+          <p class="lotno">Private sale, certificate No. ${d.id}</p>
+          <h1 class="work-title">${esc(d.a.title)}</h1>
+          <p class="artist" style="font-size:19px;margin:6px 0 14px">${esc(d.a.artistName || "Artist unknown")}</p>
+          <p style="margin:0 0 28px"><span class="pill ${st.cls}">${st.pill}</span></p>
+          <div id="buybox"></div>
+          <p style="margin-top:22px"><a href="?id=${d.id}#verify">Read the full certificate first</a></p>
+        </div>
+      </div>`;
     const box = $("#buybox");
     if (!hasOffer) { box.innerHTML = `<p>This offer is no longer open. The seller may have cancelled it, or the artwork was already sold.</p>`; return; }
     const seller = await nameOf(d.owner);
@@ -436,7 +462,7 @@
         <dt>Included ArtProof fee</dt><dd>${eth(fee)}</dd>
         <dt>Offer is for</dt><dd>${await nameOf(d.offer.buyer)}</dd>
       </dl>
-      <p class="small muted" style="margin:14px 0">When you pay, the money goes to the seller and the certificate moves to your wallet in the same moment. Neither side can cheat.</p>
+      <p class="small muted" style="margin:18px 0">When you pay, the money goes to the seller and the certificate moves to your wallet in the same moment. Neither side can cheat.</p>
       ${!state.account ? '<button class="btn accent" id="cw">Connect wallet to buy</button>'
         : forMe ? `<button class="btn accent" id="buy">Buy for ${eth(d.offer.price)}</button>`
         : `<div class="notice" style="margin:0">This offer was made to a different wallet. Switch to the right account in MetaMask.</div>`}`;
@@ -452,18 +478,18 @@
 
   // ---------- My artworks ----------
   async function renderMine() {
-    if (!state.account) return needWallet("My artworks", "Register your artworks, sell them or give them away. Connect your wallet to start.");
+    if (!state.account) return needWallet("My collection", "Register the artworks you own, sell them or pass them on. Connect your wallet to start.");
     const [all, fee] = await Promise.all([loadAll(), reader.certificationFee()]);
     const mine = all.filter((d) => same(d.owner, state.account));
     const offersForMe = all.filter((d) => same(d.offer.buyer, state.account));
 
     view.innerHTML = `
-      <h1>My artworks</h1>
-      <p class="lead">Every artwork you register gets a certificate with its own number and QR code.</p>
+      <h1>My collection</h1>
+      <p class="lead">Every artwork you register receives a certificate with its own number and a QR code for its label.</p>
       <div id="offers"></div>
       <div class="grid2">
         <div>
-          <h2 style="margin-top:0">Your certificates</h2>
+          <h2 style="margin-top:0">Your works</h2>
           <div id="mylist"></div>
         </div>
         <div>
@@ -471,14 +497,14 @@
             <h3>Register an artwork</h3>
             <label for="r-title">Title</label>
             <input type="text" id="r-title" placeholder="e.g. Sunset over Kingston" required>
-            ${state.roles.artist ? `<p class="hint">You are a verified artist, so this work is registered under your name: <b>${esc(state.roles.name)}</b>. You can confirm it yourself in the Expert desk.</p>`
+            ${state.roles.artist ? `<p class="hint">You are a verified artist, so this work is registered under your name: <b>${esc(state.roles.name)}</b>. You can authenticate it yourself in the Expert desk.</p>`
               : `<label for="r-artist">Artist</label><input type="text" id="r-artist" placeholder="Name of the artist, or leave empty if unknown">`}
             <label for="r-img">Photo link <span class="opt">(optional)</span></label>
             <input type="text" id="r-img" placeholder="https://…">
             <label for="r-doc">Proof of ownership <span class="opt">(optional)</span></label>
             <input type="file" id="r-doc">
             <p class="hint">For example an invoice or a gallery receipt. The file stays on your computer; only a digital fingerprint is saved, so you can prove later that this exact document belongs to the certificate.</p>
-            <p class="small" style="margin:16px 0 10px">Registration fee: <b>${eth(fee)}</b>, paid automatically. Half of it goes to the expert who later confirms the artwork.</p>
+            <p class="small" style="margin:16px 0 10px">Registration fee: <b>${eth(fee)}</b>, paid automatically. Half of it goes to the expert who authenticates the work.</p>
             <button class="btn accent">Register artwork</button>
           </form>
         </div>
@@ -486,12 +512,12 @@
 
     if (offersForMe.length) {
       const items = [];
-      for (const d of offersForMe) items.push(`<div class="card"><div class="top"><div><h3>${esc(d.a.title)}</h3><div class="num">Certificate ${d.id} · from ${await nameOf(d.owner)}</div></div><span class="pill warn">${eth(d.offer.price)}</span></div><div class="actions"><a class="btn accent sm" href="?buy=${d.id}#verify">Review and buy</a></div></div>`);
-      $("#offers").innerHTML = `<h2 style="margin-top:0">Offers for you</h2><div class="cards" style="margin-bottom:28px">${items.join("")}</div>`;
+      for (const d of offersForMe) items.push(`<div class="card"><div class="thumb">${artImage(d.a)}</div><div class="body"><div class="top"><div><h3>${esc(d.a.title)}</h3><div class="num">Offered to you by ${await nameOf(d.owner)} for ${eth(d.offer.price)}</div></div></div><div class="actions"><a class="btn sm" href="?buy=${d.id}#verify">Review and buy</a></div></div></div>`);
+      $("#offers").innerHTML = `<h2 style="margin-top:0">Offers for you</h2><div class="cards" style="margin-bottom:48px">${items.join("")}</div>`;
     }
 
     const list = $("#mylist");
-    if (!mine.length) list.innerHTML = `<div class="empty">You don't own any registered artworks yet.<br>Use the form to register your first one.</div>`;
+    if (!mine.length) list.innerHTML = `<div class="empty"><b>You don't own any registered artworks yet.</b>Use the form to register your first one.</div>`;
     else {
       const cards = [];
       for (const d of mine) {
@@ -500,18 +526,21 @@
             <div class="linkbox"><input type="text" readonly value="${appUrl()}?buy=${d.id}#verify"><button type="button" class="btn ghost sm" data-copy="${appUrl()}?buy=${d.id}#verify">Copy</button></div></div>` : "";
         cards.push(`
           <div class="card" data-id="${d.id}">
-            <div class="top"><div><h3>${esc(d.a.title)}</h3><div class="num">Certificate ${d.id} · ${esc(d.a.artistName || "Artist unknown")}</div></div><span class="pill ${st.cls}">${st.pill}</span></div>
+            <div class="thumb">${artImage(d.a)}</div>
+            <div class="body">
+            <div class="top"><div><h3>${esc(d.a.title)}</h3><div class="num">${esc(d.a.artistName || "Artist unknown")}, certificate No. ${d.id}</div></div><span class="pill ${st.cls}">${st.pill}</span></div>
             ${offer}
             <div class="actions">
-              <a class="btn ghost sm" href="?id=${d.id}#verify">Show certificate</a>
+              <a class="btn ghost sm" href="?id=${d.id}#verify">View certificate</a>
               ${Number(d.a.status) !== 2 ? `<button class="btn ghost sm" data-act="sell">Sell</button>` : ""}
               <button class="btn ghost sm" data-act="gift">Give away</button>
               ${d.offer.buyer !== ZERO ? `<button class="btn danger sm" data-act="cancel">Cancel offer</button>` : ""}
             </div>
             <div class="slot"></div>
+            </div>
           </div>`);
       }
-      list.innerHTML = `<div class="cards" style="grid-template-columns:1fr">${cards.join("")}</div>`;
+      list.innerHTML = `<div class="cards">${cards.join("")}</div>`;
     }
 
     view.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast("Link copied. Send it to the buyer.", "done", 3000); } catch { prompt("Copy this link:", b.dataset.copy); } }));
@@ -575,11 +604,11 @@
 
     view.innerHTML = `
       <h1>Expert desk</h1>
-      <p class="lead">${r.expert ? "Check artworks and confirm that they are authentic. For every confirmation you receive half of the registration fee." : "As a verified artist you can confirm your own works."}</p>
-      <h2>Waiting for confirmation</h2>
+      <p class="lead">${r.expert ? "Examine registered works and confirm the ones that are genuine. For each authentication you receive half of the registration fee." : "As a verified artist you can authenticate your own works."}</p>
+      <h2>Awaiting authentication</h2>
       <div id="wait"></div>
       ${r.expert ? `
-      <h2>Report a problem</h2>
+      <h2>Report a forgery or theft</h2>
       <form class="panel tint" id="flagf" style="max-width:560px">
         <p class="small" style="margin-top:0">If you find evidence that an artwork is forged or stolen, report it. Buyers will see a warning and the artwork can no longer be sold.</p>
         <label for="f-id">Certificate number</label><input type="text" id="f-id" name="id" inputmode="numeric" autocomplete="off" required>
@@ -593,13 +622,15 @@
       const cards = [];
       for (const d of waiting) cards.push(`
         <div class="card" data-id="${d.id}">
-          <div class="top"><div><h3>${esc(d.a.title)}</h3><div class="num">Certificate ${d.id} · ${esc(d.a.artistName || "Artist unknown")} · owner ${await nameOf(d.owner)} · registered ${date(d.a.registeredAt)}</div></div></div>
-          ${d.a.imageURL ? `<img src="${esc(d.a.imageURL)}" alt="" style="max-height:140px;object-fit:contain;background:var(--tint)" onerror="this.remove()">` : ""}
+          <div class="thumb">${artImage(d.a)}</div>
+          <div class="body">
+          <div class="top"><div><h3>${esc(d.a.title)}</h3><div class="num">${esc(d.a.artistName || "Artist unknown")}, certificate No. ${d.id}</div><div class="num">Owner: ${await nameOf(d.owner)}. Registered ${date(d.a.registeredAt)}.</div></div></div>
           <form class="inline-form">
             <label for="rep-${d.id}">Your expert report <span class="opt">(optional)</span></label><input type="file" id="rep-${d.id}" name="report">
             <p class="hint">The file stays on your computer; only its fingerprint is saved with the certificate.</p>
             <div class="actions" style="margin-top:10px"><button class="btn accent sm">Confirm authentic</button><a class="btn ghost sm" href="?id=${d.id}#verify">Open certificate</a></div>
           </form>
+          </div>
         </div>`);
       wait.innerHTML = `<div class="cards">${cards.join("")}</div>`;
       wait.querySelectorAll(".card").forEach((card) => {
@@ -658,7 +689,7 @@
         <div style="margin-top:12px"><button class="btn accent">Submit proposal</button></div>
       </form>` : `<p class="muted small" style="margin-top:28px">${state.account ? "Your wallet holds no voting tokens, so you can follow the votes but not take part." : "Community members: connect your wallet to vote."}</p>`}
       <h2>Members</h2>
-      <p class="small muted">${members.length} members · ${total} voting tokens in total · ${needed} yes votes needed for a decision</p>
+      <p class="muted">${members.length} members hold ${total} voting tokens. A proposal needs ${needed} yes votes.</p>
       ${r.admin ? `<div id="admin"></div>` : ""}`;
 
     // proposals
@@ -674,7 +705,7 @@
         let act = "";
         if (open && r.member && !voted) act = `<button class="btn accent sm" data-vote="${pid}" data-s="1">Vote yes</button> <button class="btn ghost sm" data-vote="${pid}" data-s="0">Vote no</button>`;
         else if (open && voted) act = `<span class="muted small">You voted</span>`;
-        rows.push(`<tr><td><b>${ACTIONS[Number(p.action)]}</b><br><span class="small">${p.name ? esc(p.name) + " · " : ""}<span title="${esc(p.target)}">${short(p.target)}</span></span></td><td class="small">Proposed by ${await nameOf(p.proposer, "Member")}<br>${open ? "open until " + date(p.deadline) : ""}</td><td class="small">${statusTxt}</td><td style="text-align:right;white-space:nowrap">${act}</td></tr>`);
+        rows.push(`<tr><td><b>${ACTIONS[Number(p.action)]}</b><br><span class="small">${p.name ? esc(p.name) + "<br>" : ""}<span class="muted" title="${esc(p.target)}">${short(p.target)}</span></span></td><td class="small">Proposed by ${await nameOf(p.proposer, "Member")}<br>${open ? "open until " + date(p.deadline) : ""}</td><td class="small">${statusTxt}</td><td style="text-align:right;white-space:nowrap">${act}</td></tr>`);
       }
       box.innerHTML = `<table class="list"><tr class="head"><th>Proposal</th><th>Details</th><th>Status</th><th></th></tr>${rows.join("")}</table>`;
       box.querySelectorAll("[data-vote]").forEach((b) => (b.onclick = () => send(b.dataset.s === "1" ? "Vote yes" : "Vote no", (c) => c.vote(Number(b.dataset.vote), b.dataset.s === "1"))));
@@ -720,7 +751,7 @@
     if (!list.length) return `<div class="empty">None yet.</div>`;
     const rows = [];
     for (const a of list) rows.push(`<tr><td><b>${await nameOf(a, "")}</b></td><td class="small muted" title="${esc(a)}">${short(a)}</td></tr>`);
-    return `<table class="list">${rows.join("")}</table>`;
+    return `<table class="list people">${rows.join("")}</table>`;
   }
 
   // ------------------------------------------------------------------
