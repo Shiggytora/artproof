@@ -190,13 +190,31 @@
       if (r.expert) tags.push("Expert");
       if (r.artist) tags.push("Artist");
       if (r.member) tags.push("Community member");
-      w.innerHTML = `<div class="who"><b>${r.name ? esc(r.name) : short(state.account)}</b><span>${tags.join(" · ") || "Your wallet"}</span></div>`;
+      w.innerHTML = `<div class="who"><b>${r.name ? esc(r.name) : short(state.account)}</b><span>${tags.join(" · ") || "Your wallet"}</span></div><button class="btn ghost sm" id="switch" title="Choose another MetaMask account">Switch account</button>`;
+      $("#switch").onclick = switchAccount;
     }
     $("#nav-expert").classList.toggle("hidden", !(state.roles.expert || state.roles.artist));
   }
 
+  /** Opens MetaMask's account picker, so more accounts can be connected and one chosen. */
+  async function switchAccount() {
+    try {
+      toast("Choose the account in MetaMask and click Connect / Confirm…");
+      await window.ethereum.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] });
+      state.account = null; state.signer = null;
+      await connect();
+      toast("Switched account.", "done", 2500);
+    } catch (e) {
+      toast(esc(friendlyError(e)), "error");
+    }
+  }
+
   if (window.ethereum) {
-    window.ethereum.on?.("accountsChanged", () => { state.account = null; state.signer = null; connect(); });
+    window.ethereum.on?.("accountsChanged", (accs) => {
+      state.account = null; state.signer = null;
+      if (!accs || !accs.length) { state.roles = {}; render(); return; }
+      connect();
+    });
     window.ethereum.on?.("chainChanged", () => location.reload());
   }
 
