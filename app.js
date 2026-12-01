@@ -104,6 +104,41 @@
     return raw.length > 180 ? raw.slice(0, 180) + "…" : raw;
   }
 
+  /** App-styled confirmation dialog. Resolves true when the user confirms. */
+  function confirmDialog(title, text, okLabel, danger) {
+    const d = document.getElementById("dlg");
+    $("#dlg-t").textContent = title;
+    $("#dlg-p").textContent = text;
+    const ok = $("#dlg-ok");
+    ok.textContent = okLabel;
+    ok.className = "btn " + (danger ? "danger" : "accent");
+    return new Promise((resolve) => {
+      d.onclose = () => resolve(d.returnValue === "ok");
+      d.returnValue = "";
+      d.showModal();
+      ok.focus();
+    });
+  }
+
+  /** Replaces the browser's default file picker with one in the app's style. */
+  function upgradeFileInputs(root) {
+    root.querySelectorAll('input[type=file]:not([data-up])').forEach((inp) => {
+      inp.dataset.up = "1";
+      const wrap = document.createElement("label");
+      wrap.className = "file";
+      if (inp.id) wrap.htmlFor = inp.id;
+      inp.parentNode.insertBefore(wrap, inp);
+      wrap.appendChild(inp);
+      wrap.insertAdjacentHTML("beforeend", '<span class="btn ghost sm" aria-hidden="true">Choose file</span><span class="fname">No file chosen</span>');
+      inp.addEventListener("change", () => {
+        const f = inp.files && inp.files[0];
+        $(".fname", wrap).textContent = f ? f.name : "No file chosen";
+        wrap.classList.toggle("has", !!f);
+      });
+    });
+  }
+  new MutationObserver(() => upgradeFileInputs(view)).observe(view, { childList: true, subtree: true });
+
   // ------------------------------------------------------------------
   // Status toast
   // ------------------------------------------------------------------
@@ -190,7 +225,7 @@
       if (r.expert) tags.push("Expert");
       if (r.artist) tags.push("Artist");
       if (r.member) tags.push("Community member");
-      w.innerHTML = `<div class="who"><b>${r.name ? esc(r.name) : short(state.account)}</b><span>${tags.join(" · ") || "Your wallet"}</span></div><button class="btn ghost sm" id="switch" title="Choose another MetaMask account">Switch account</button>`;
+      w.innerHTML = `<div class="who"><b>${r.name ? esc(r.name) : short(state.account)}</b><span>${tags.join(" · ") || "Your wallet"}</span></div><button class="btn ghost sm" id="switch" title="Choose another MetaMask account"><span class="nav-long">Switch account</span><span class="nav-short">Switch</span></button>`;
       $("#switch").onclick = switchAccount;
     }
     $("#nav-expert").classList.toggle("hidden", !(state.roles.expert || state.roles.artist));
@@ -252,6 +287,7 @@
     }
     const tab = (location.hash || "#verify").slice(1);
     setTab(tab);
+    view.innerHTML = '<div class="loading"><div class="spin"></div>Loading from the blockchain…</div>';
     try {
       if (params.get("buy") && tab === "verify") return await renderBuy(params.get("buy"));
       if (tab === "mine") return await renderMine();
@@ -288,14 +324,28 @@
     };
     if (id) showCertificate(id);
     else {
+      const res = $("#result");
       const n = Number(await reader.totalArtworks());
-      $("#result").innerHTML = n ? `<p class="muted small" style="margin-top:14px">${n} artwork${n > 1 ? "s" : ""} registered so far.</p>` : "";
+      let recent = "";
+      if (n) {
+        const ids = []; for (let i = n; i >= Math.max(1, n - 4); i--) ids.push(i);
+        const items = await Promise.all(ids.map(async (i) => { const [a, t] = await Promise.all([reader.getArtwork(i), reader.isTrusted(i)]); return { i, a, st: statusInfo(a, t) }; }));
+        recent = `<h2>Recently registered</h2><table class="list recent">${items.map(({ i, a, st }) => `<tr><td><a href="?id=${i}#verify"><b>${esc(a.title)}</b></a><br><span class="small muted">Certificate ${i} · ${esc(a.artistName || "Artist unknown")}</span></td><td style="text-align:right"><span class="pill ${st.cls}">${st.pill}</span></td></tr>`).join("")}</table>`;
+      }
+      if (!res.isConnected) return;
+      res.innerHTML = `
+        <div class="steps3">
+          <div><b>1</b><h3>Owner registers</h3><p>The owner of a painting creates a certificate with a number and a QR code for the label.</p></div>
+          <div><b>2</b><h3>Expert confirms</h3><p>An expert approved by the community checks the work and confirms it is authentic.</p></div>
+          <div><b>3</b><h3>Anyone checks</h3><p>Buyers scan the QR code and see the confirmation and every owner, before they pay.</p></div>
+        </div>${recent}`;
     }
   }
 
   async function showCertificate(id) {
     const box = $("#result");
     const n = Number(await reader.totalArtworks());
+    if (!box || !box.isConnected) return;
     if (!/^\d+$/.test(String(id)) || Number(id) < 1 || Number(id) > n) {
       box.innerHTML = `<div class="cert"><div class="banner bad"><span class="mark">?</span><div>No certificate with number “${esc(id)}”<span class="sub">Check the number on the label. Certificates are numbered 1 to ${n}.</span></div></div></div>`;
       return;
@@ -340,7 +390,7 @@
             <ol class="history">${hist.join("")}</ol>
             ${a.docHash !== NO_FILE || a.reportHash !== NO_FILE ? `
             <div class="doccheck">
-              <b>Check a document</b><br>
+              <label for="cmp" style="margin:0 0 4px;font-size:14px">Check a document</label>
               Got a document from the seller? Choose it here to see whether it is the one stored with this certificate. The file stays on your computer.
               <div style="margin-top:8px"><input type="file" id="cmp"></div>
               <div id="cmpres"></div>
@@ -472,17 +522,18 @@
         if (act === "cancel") return send("Cancel offer", (c) => c.cancelOffer(id));
         if (act === "sell") {
           slot.innerHTML = `<form class="inline-form">
-            <label>Buyer's wallet address</label><input type="text" name="to" placeholder="0x…" required>
-            <label>Price in ETH</label><input type="text" name="price" inputmode="decimal" placeholder="e.g. 0.005" required>
+            <label for="to-${id}">Buyer's wallet address</label><input type="text" id="to-${id}" name="to" placeholder="0x…" autocomplete="off" required>
+            <label for="price-${id}">Price in ETH</label><input type="text" id="price-${id}" name="price" inputmode="decimal" placeholder="e.g. 0.005" autocomplete="off" required>
             <p class="hint">The buyer pays this price through ArtProof. You receive 99%, ArtProof keeps 1%.</p>
             <div class="actions" style="margin-top:10px"><button class="btn accent sm">Create offer</button><button type="button" class="btn ghost sm" data-close>Cancel</button></div></form>`;
         } else {
           slot.innerHTML = `<form class="inline-form">
-            <label>Receiver's wallet address</label><input type="text" name="to" placeholder="0x…" required>
+            <label for="to-${id}">Receiver's wallet address</label><input type="text" id="to-${id}" name="to" placeholder="0x…" autocomplete="off" required>
             <p class="hint">For gifts and inheritance. Free of charge. The certificate moves to the receiver right away and cannot be taken back.</p>
             <div class="actions" style="margin-top:10px"><button class="btn accent sm">Give away</button><button type="button" class="btn ghost sm" data-close>Cancel</button></div></form>`;
         }
         $("[data-close]", slot).onclick = () => (slot.innerHTML = "");
+        $("input", slot).focus();
         $("form", slot).onsubmit = async (ev) => {
           ev.preventDefault();
           const to = ev.target.to.value.trim();
@@ -493,7 +544,7 @@
             if (price <= 0n) return toast("Please enter a price above 0.", "error");
             await send("Create offer", (c) => c.createOffer(id, to, price));
           } else {
-            if (!confirm("Give this certificate away? This cannot be undone.")) return;
+            if (!(await confirmDialog("Give this certificate away?", "The certificate moves to the receiver right away. This cannot be undone.", "Give away", true))) return;
             await send("Give away", (c) => c.gift(id, to));
           }
         };
@@ -531,8 +582,8 @@
       <h2>Report a problem</h2>
       <form class="panel tint" id="flagf" style="max-width:560px">
         <p class="small" style="margin-top:0">If you find evidence that an artwork is forged or stolen, report it. Buyers will see a warning and the artwork can no longer be sold.</p>
-        <label>Certificate number</label><input type="text" name="id" inputmode="numeric" required>
-        <label>Reason</label><input type="text" name="reason" placeholder="e.g. Suspected forgery: signature does not match" required>
+        <label for="f-id">Certificate number</label><input type="text" id="f-id" name="id" inputmode="numeric" autocomplete="off" required>
+        <label for="f-reason">Reason</label><input type="text" id="f-reason" name="reason" placeholder="e.g. Suspected forgery: signature does not match" autocomplete="off" required>
         <div style="margin-top:14px"><button class="btn danger">Report artwork</button></div>
       </form>` : ""}`;
 
@@ -545,7 +596,7 @@
           <div class="top"><div><h3>${esc(d.a.title)}</h3><div class="num">Certificate ${d.id} · ${esc(d.a.artistName || "Artist unknown")} · owner ${await nameOf(d.owner)} · registered ${date(d.a.registeredAt)}</div></div></div>
           ${d.a.imageURL ? `<img src="${esc(d.a.imageURL)}" alt="" style="max-height:140px;object-fit:contain;background:var(--tint)" onerror="this.remove()">` : ""}
           <form class="inline-form">
-            <label>Your expert report <span class="opt">(optional)</span></label><input type="file" name="report">
+            <label for="rep-${d.id}">Your expert report <span class="opt">(optional)</span></label><input type="file" id="rep-${d.id}" name="report">
             <p class="hint">The file stays on your computer; only its fingerprint is saved with the certificate.</p>
             <div class="actions" style="margin-top:10px"><button class="btn accent sm">Confirm authentic</button><a class="btn ghost sm" href="?id=${d.id}#verify">Open certificate</a></div>
           </form>
@@ -564,7 +615,7 @@
       ev.preventDefault();
       const id = ev.target.id.value.trim(), reason = ev.target.reason.value.trim();
       if (!/^\d+$/.test(id)) return toast("Please enter a certificate number.", "error");
-      if (!confirm(`Report certificate ${id}? Buyers will see your reason and the artwork can no longer be sold.`)) return;
+      if (!(await confirmDialog(`Report certificate ${id}?`, "Buyers will see your reason, and the artwork can no longer be sold.", "Report artwork", true))) return;
       await send("Report artwork", (c) => c.flag(Number(id), reason));
     };
   }
@@ -599,10 +650,10 @@
       ${r.member ? `
       <h2>Make a proposal</h2>
       <form class="panel tint" id="pf" style="max-width:620px">
-        <label>What do you want to do?</label>
-        <select name="action">${ACTIONS.map((t, i) => `<option value="${i}">${t}</option>`).join("")}</select>
-        <label>Their wallet address</label><input type="text" name="target" placeholder="0x…" required>
-        <div id="namerow"><label>Name shown to users</label><input type="text" name="name" placeholder="e.g. Dr. Anna Weber, Art Appraiser"></div>
+        <label for="p-action">What do you want to do?</label>
+        <select id="p-action" name="action">${ACTIONS.map((t, i) => `<option value="${i}">${t}</option>`).join("")}</select>
+        <label for="p-target">Their wallet address</label><input type="text" id="p-target" name="target" placeholder="0x…" autocomplete="off" required>
+        <div id="namerow"><label for="p-name">Name shown to users</label><input type="text" id="p-name" name="name" placeholder="e.g. Dr. Anna Weber, Art Appraiser" autocomplete="off"></div>
         <p class="hint">Your own vote counts as yes automatically.</p>
         <div style="margin-top:12px"><button class="btn accent">Submit proposal</button></div>
       </form>` : `<p class="muted small" style="margin-top:28px">${state.account ? "Your wallet holds no voting tokens, so you can follow the votes but not take part." : "Community members: connect your wallet to vote."}</p>`}
@@ -625,7 +676,7 @@
         else if (open && voted) act = `<span class="muted small">You voted</span>`;
         rows.push(`<tr><td><b>${ACTIONS[Number(p.action)]}</b><br><span class="small">${p.name ? esc(p.name) + " · " : ""}<span title="${esc(p.target)}">${short(p.target)}</span></span></td><td class="small">Proposed by ${await nameOf(p.proposer, "Member")}<br>${open ? "open until " + date(p.deadline) : ""}</td><td class="small">${statusTxt}</td><td style="text-align:right;white-space:nowrap">${act}</td></tr>`);
       }
-      box.innerHTML = `<table class="list"><tr><th>Proposal</th><th>Details</th><th>Status</th><th></th></tr>${rows.join("")}</table>`;
+      box.innerHTML = `<table class="list"><tr class="head"><th>Proposal</th><th>Details</th><th>Status</th><th></th></tr>${rows.join("")}</table>`;
       box.querySelectorAll("[data-vote]").forEach((b) => (b.onclick = () => send(b.dataset.s === "1" ? "Vote yes" : "Vote no", (c) => c.vote(Number(b.dataset.vote), b.dataset.s === "1"))));
     }
 
@@ -649,13 +700,13 @@
         <div class="panel" style="margin-top:20px;max-width:620px">
           <h3>Admin</h3>
           <p class="small">Collected platform fees: <b>${eth(t)}</b></p>
-          <button class="btn sm" id="wd" ${t === 0n ? "disabled" : ""}>Withdraw fees</button>
+          ${t === 0n ? '<p class="small muted">Nothing to withdraw yet. Fees appear here after registrations and sales.</p>' : '<button class="btn sm" id="wd">Withdraw fees</button>'}
           <form id="am" style="margin-top:18px">
-            <label>Give a voting token to a new member</label>
-            <div class="row"><input type="text" name="addr" placeholder="0x…" required><button class="btn ghost sm">Add member</button></div>
+            <label for="am-addr">Give a voting token to a new member</label>
+            <div class="row"><input type="text" id="am-addr" name="addr" placeholder="0x…" autocomplete="off" required><button class="btn ghost sm">Add member</button></div>
           </form>
         </div>`;
-      $("#wd").onclick = () => send("Withdraw fees", (c) => c.withdraw());
+      if ($("#wd")) $("#wd").onclick = () => send("Withdraw fees", (c) => c.withdraw());
       $("#am").onsubmit = (ev) => {
         ev.preventDefault();
         const a = ev.target.addr.value.trim();

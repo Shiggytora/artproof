@@ -129,12 +129,62 @@
   @keyframes s { to { transform: rotate(360deg); } }
 
   .notice { background: var(--warn-bg); color: var(--warn); padding: 12px 16px; border-radius: 3px; font-size: 14px; margin-bottom: 20px; }
+  /* Focus (10) */
+  a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible, .file:focus-within .btn { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Custom file picker (7) */
+  .file { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; position: relative; }
+  .file input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+  .file .fname { font-size: 13px; color: var(--mute); word-break: break-all; }
+  .file.has .fname { color: var(--ink); }
+
+  /* Start page (4) */
+  .steps3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin-top: 36px; border-top: 1px solid var(--ink); }
+  .steps3 div { padding: 16px 20px 0 0; }
+  .steps3 b { display: block; color: var(--accent); font-size: 13px; margin-bottom: 4px; }
+  .steps3 h3 { margin-bottom: 4px; }
+  .steps3 p { margin: 0; font-size: 14px; color: #444; }
+  .recent { margin-top: 8px; }
+  .recent a { text-decoration: none; }
+  .recent a:hover b { text-decoration: underline; }
+
+  /* Loading (5) */
+  .loading { color: var(--mute); padding: 40px 0; display: flex; align-items: center; gap: 10px; }
+  .loading .spin { border-color: var(--line); border-top-color: var(--accent); }
+
+  /* Dialog (9) */
+  dialog { border: 0; border-radius: 4px; padding: 0; max-width: min(460px, 92vw); box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  dialog .dbody { padding: 22px 22px 8px; }
+  dialog .dbody h3 { font-size: 18px; margin-bottom: 8px; }
+  dialog .dbody p { margin: 0; color: #444; font-size: 14.5px; }
+  dialog .dact { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 22px 20px; }
+
+  .nav-short { display: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
   footer { max-width: 1040px; margin: 0 auto; padding: 0 20px 40px; color: var(--mute); font-size: 12.5px; }
 
   @media (max-width: 760px) {
-    .bar { flex-wrap: wrap; gap: 10px 18px; }
-    nav { order: 3; flex-basis: 100%; overflow-x: auto; }
+    .bar { flex-wrap: wrap; gap: 8px 12px; padding: 10px 16px 0; }
+    .brand { flex: 1; }
     .brand small { display: none; }
+    nav { order: 3; flex-basis: 100%; overflow-x: auto; gap: 20px; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+    nav::-webkit-scrollbar { display: none; }
+    nav a { white-space: nowrap; padding: 12px 0 10px; font-size: 15px; }
+    .nav-long { display: none; } .nav-short { display: inline; }
+    .wallet { gap: 8px; }
+    .wallet .who b { font-size: 12.5px; }
+    .wallet .who span { font-size: 11px; max-width: 120px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .btn, .btn.sm { min-height: 44px; padding-top: 10px; padding-bottom: 10px; }
+    input[type=text], input[type=number], select { min-height: 44px; font-size: 16px; }
+    main { padding: 24px 16px 120px; }
+    .steps3 { grid-template-columns: 1fr; }
+    .steps3 div { padding: 14px 0; border-bottom: 1px solid var(--line); }
+    table.list tr.head { display: none; }
+    table.list tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--line); }
+    table.list td { display: block; border: 0; padding: 2px 0; text-align: left !important; }
+    table.list td:last-child:not(:empty) { padding-top: 8px; }
     .grid2, .cert-body { grid-template-columns: 1fr; }
     dl.facts { grid-template-columns: 130px 1fr; }
     h1 { font-size: 23px; }
@@ -147,9 +197,9 @@
   <div class="bar">
     <a class="brand" href="#verify"><b>Art<span>Proof</span></b><small>Certificates for physical art</small></a>
     <nav>
-      <a href="#verify" data-tab="verify">Check an artwork</a>
-      <a href="#mine" data-tab="mine">My artworks</a>
-      <a href="#expert" data-tab="expert" class="hidden" id="nav-expert">Expert desk</a>
+      <a href="#verify" data-tab="verify"><span class="nav-long">Check an artwork</span><span class="nav-short">Check</span></a>
+      <a href="#mine" data-tab="mine"><span class="nav-long">My artworks</span><span class="nav-short">My artworks</span></a>
+      <a href="#expert" data-tab="expert" class="hidden" id="nav-expert"><span class="nav-long">Expert desk</span><span class="nav-short">Expert</span></a>
       <a href="#community" data-tab="community">Community</a>
     </nav>
     <div class="wallet" id="wallet"></div>
@@ -160,7 +210,9 @@
 
 <footer>ArtProof prototype running on the Sepolia test network. Test ETH has no real value.</footer>
 
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="dlg"><form method="dialog"><div class="dbody"><h3 id="dlg-t"></h3><p id="dlg-p"></p></div><div class="dact"><button class="btn ghost" value="cancel">Cancel</button><button class="btn" id="dlg-ok" value="ok">OK</button></div></form></dialog>
 
 <script src="vendor/ethers.umd.min.js"></script>
 <script src="vendor/qrcode.js"></script>
