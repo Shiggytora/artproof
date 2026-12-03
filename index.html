@@ -5,30 +5,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ArtProof – Provenance you can prove</title>
 <style>
-  @font-face { font-family: "Bodoni Moda"; src: url(vendor/fonts/bodoni-moda-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
-  @font-face { font-family: "Bodoni Moda"; src: url(vendor/fonts/bodoni-moda-latin-500-normal.woff2) format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
-  @font-face { font-family: "Bodoni Moda"; src: url(vendor/fonts/bodoni-moda-latin-400-italic.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
-  @font-face { font-family: "Bodoni Moda"; src: url(vendor/fonts/bodoni-moda-latin-500-italic.woff2) format("woff2"); font-weight: 500; font-style: italic; font-display: swap; }
-  @font-face { font-family: "Hanken Grotesk"; src: url(vendor/fonts/hanken-grotesk-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap; }
-  @font-face { font-family: "Hanken Grotesk"; src: url(vendor/fonts/hanken-grotesk-latin-500-normal.woff2) format("woff2"); font-weight: 500; font-display: swap; }
-  @font-face { font-family: "Hanken Grotesk"; src: url(vendor/fonts/hanken-grotesk-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+  @font-face { font-family: "Yeseva One"; src: url(vendor/fonts/yeseva-one-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "Poppins"; src: url(vendor/fonts/poppins-latin-300-normal.woff2) format("woff2"); font-weight: 300; font-display: swap; }
+  @font-face { font-family: "Poppins"; src: url(vendor/fonts/poppins-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "Poppins"; src: url(vendor/fonts/poppins-latin-400-italic.woff2) format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+  @font-face { font-family: "Poppins"; src: url(vendor/fonts/poppins-latin-500-normal.woff2) format("woff2"); font-weight: 500; font-display: swap; }
+  @font-face { font-family: "Poppins"; src: url(vendor/fonts/poppins-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-display: swap; }
 
   /* ---------------- Tokens ---------------- */
   :root {
-    --paper: #ffffff;
-    --ink: #1a1a1a;
-    --grey: #6b6b6b;
-    --wall: #efeeec;      /* the mat an artwork hangs on */
-    --rule: #dcdad6;
-    --navy: #1e2b4d;      /* links, focus, the seal */
-    --auth: #2f5d46;      /* authenticated */
-    --auth-bg: #eef3ef;
-    --flag: #8e1f1a;      /* reported */
-    --flag-bg: #f7ecea;
-    --warn: #7a5a12;
-    --warn-bg: #f7f1e3;
-    --serif: "Bodoni Moda", "Didot", "Bodoni 72", Georgia, serif;
-    --sans: "Hanken Grotesk", "Helvetica Neue", Arial, sans-serif;
+    --paper: #fff4ec;     /* deck background */
+    --ink: #30333d;       /* deck titles */
+    --grey: #4d5364;      /* deck body text */
+    --wall: #f8e6da;      /* mat behind artworks */
+    --rule: #ead3c3;
+    --navy: #da6743;      /* deck accent (links, focus) */
+    --coral: #f68a6e;
+    --gold: #ceb683;
+    --auth: #3f6b4f;
+    --auth-bg: #e9f0e6;
+    --flag: #a5361f;
+    --flag-bg: #fbe1d8;
+    --warn: #8a6420;
+    --warn-bg: #f8ecd2;
+    --serif: "Yeseva One", Georgia, serif;
+    --sans: "Poppins", "Helvetica Neue", Arial, sans-serif;
   }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
@@ -261,6 +262,91 @@
     table.list td:last-child:not(:empty) { padding-top: 10px; }
     footer { padding: 0 18px 40px; }
   }
+
+  /* ================= Deck look (COMM412 slide deck) ================= */
+  body { font-weight: 400; background: var(--paper); color: var(--grey); position: relative; overflow-x: hidden; }
+  h1, h2, h3, .brand, .work-title, .display { color: var(--ink); }
+  .work-title { font-style: normal; }
+  /* watercolor stains in the corners, like the slides */
+  body::before, body::after { content: ""; position: fixed; z-index: -1; pointer-events: none; border-radius: 50%; filter: blur(2px); }
+  body::before { width: 520px; height: 420px; left: -230px; top: -170px; transform: rotate(-25deg);
+    background: radial-gradient(closest-side, rgba(218,103,67,.38), rgba(246,138,110,.22) 55%, rgba(246,138,110,0) 100%),
+                radial-gradient(closest-side at 70% 80%, rgba(48,51,61,.28), rgba(48,51,61,0) 70%); }
+  body::after { width: 560px; height: 460px; right: -260px; bottom: -220px; transform: rotate(18deg);
+    background: radial-gradient(closest-side, rgba(206,182,131,.45), rgba(206,182,131,.12) 60%, rgba(206,182,131,0) 100%),
+                radial-gradient(closest-side at 30% 30%, rgba(218,103,67,.30), rgba(218,103,67,0) 70%); }
+  header { background: rgba(255,244,236,.92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--rule); }
+  .brand { font-size: 28px; }
+  nav a { color: var(--grey); font-weight: 500; text-transform: uppercase; letter-spacing: .06em; font-size: 13px; }
+  nav a.active { color: var(--navy); border-bottom: 2px solid var(--navy); }
+  h1 { font-size: 44px; text-transform: uppercase; letter-spacing: .01em; }
+  .hero h1 { text-transform: none; font-size: 64px; }
+  .hero.compact h1 { text-transform: uppercase; }
+  h2 { text-transform: uppercase; font-size: 24px; letter-spacing: .02em; }
+  .lead { color: var(--grey); font-weight: 300; }
+  .muted { color: #7a7f8c; }
+
+  /* buttons: soft pills, coral like the slide callouts */
+  .btn { border-radius: 999px; background: var(--navy); border-color: var(--navy); font-weight: 500; padding: 11px 24px; }
+  .btn:hover { background: #c4572f; border-color: #c4572f; }
+  .btn.accent { background: var(--navy); border-color: var(--navy); }
+  .btn.ghost { background: transparent; color: var(--ink); border-color: var(--ink); }
+  .btn.ghost:hover { background: rgba(255,255,255,.6); }
+  input[type=text], input[type=number], select { border-radius: 10px; border-color: #dcc3b2; background: rgba(255,255,255,.85); }
+  label { color: var(--ink); }
+
+  /* the deck's numbered watercolor circles */
+  .steps3 div { border-top: 0; padding-top: 0; }
+  .steps3 b { width: 64px; height: 58px; display: flex; align-items: center; justify-content: center; border-radius: 50%;
+    background: radial-gradient(circle at 40% 40%, #f7c9b6, #efa98f 60%, #e8987b 100%); color: var(--ink); font-size: 24px; margin-bottom: 14px; }
+  .steps3 h3 { font-family: var(--serif); font-weight: 400; color: var(--navy); text-transform: uppercase; font-size: 17px; letter-spacing: .02em; }
+
+  /* panels as in the architecture slide: white glass with a gold line */
+  .panel { background: rgba(255,255,255,.72); border: 1px solid var(--gold); border-radius: 16px; }
+  .panel.tint { background: rgba(255,255,255,.72); border-color: var(--gold); }
+  .panel h3, .doccheck label:not(.file) { color: var(--ink); }
+  .empty { background: rgba(255,255,255,.6); border: 1px dashed var(--gold); border-radius: 16px; }
+  .inline-form { background: rgba(255,255,255,.7); border: 1px solid var(--rule); border-radius: 12px; }
+  .offerbox { border-radius: 12px; }
+  .doccheck { background: rgba(255,255,255,.72); border: 1px solid var(--gold); border-radius: 16px; }
+  .search { border-bottom-color: var(--ink); }
+  .search input { font-family: var(--serif); }
+
+  /* artworks */
+  .mat { background: var(--wall); border-radius: 18px; }
+  .mat .blank { background: #fffaf6; font-family: var(--serif); }
+  .lot .work-title { font-family: var(--serif); }
+  .card .thumb { border-radius: 12px; }
+  .card h3 { font-style: normal; }
+  .lotno, .cert .artist + .banner { }
+  .lotno { font-family: var(--serif); color: var(--navy); text-transform: uppercase; letter-spacing: .04em; }
+  .banner { border-radius: 14px; }
+  .cert h2 { font-size: 20px; }
+  dl.facts dt { color: #7a7f8c; }
+  .label-block img { border-radius: 8px; background: #fff; padding: 6px; }
+
+  /* community */
+  .people td:first-child { color: var(--ink); }
+  .progress { height: 6px; border-radius: 3px; background: #f1d9ca; }
+  .progress i { background: var(--navy); }
+  table.list th { border-bottom-color: var(--gold); color: #7a7f8c; text-transform: uppercase; letter-spacing: .05em; font-size: 12px; }
+
+  /* feedback */
+  #toast { border-radius: 14px; background: var(--ink); }
+  dialog { border-radius: 18px; background: var(--paper); }
+  footer p { border-top-color: var(--rule); }
+
+
+  h1.work-title { text-transform: none; }
+  .search input, .search input[type=text] { background: transparent; border: 0; border-radius: 0; }
+  body::before { opacity: 1; background: radial-gradient(closest-side, rgba(218,103,67,.55), rgba(246,138,110,.3) 55%, rgba(246,138,110,0) 100%), radial-gradient(closest-side at 70% 80%, rgba(48,51,61,.4), rgba(48,51,61,0) 70%); }
+  body::after { background: radial-gradient(closest-side, rgba(206,182,131,.6), rgba(206,182,131,.18) 60%, rgba(206,182,131,0) 100%), radial-gradient(closest-side at 30% 30%, rgba(218,103,67,.42), rgba(218,103,67,0) 70%); }
+  @media (max-width: 760px) {
+    .hero h1 { font-size: 40px; }
+    h1 { font-size: 30px; }
+    body::before { width: 300px; height: 260px; left: -160px; top: -120px; }
+    body::after { width: 320px; height: 280px; right: -170px; bottom: -150px; }
+  }
 </style>
 </head>
 <body>
@@ -280,7 +366,7 @@
 
 <main id="view"></main>
 
-<footer><p>ArtProof is a student prototype on the Sepolia test network. Test ETH has no real value.</p></footer>
+<footer><p>ArtProof is a COMM412 student prototype on the Sepolia test network. Test ETH has no real value.</p></footer>
 
 <div id="toast" role="status" aria-live="polite"></div>
 
